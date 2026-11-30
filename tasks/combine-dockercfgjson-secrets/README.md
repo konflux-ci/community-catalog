@@ -1,5 +1,10 @@
 # Combine Docker Config JSON Secrets
 
+> **Deprecated: Do not use this Task.** Its `auth-json` result exposes registry
+> credentials in Tekton run status. For FBC validation, pass Secret references
+> directly to `validate-fbc-images-resolvable` via `auth-secrets`. See the
+> [migration instructions](../validate-fbc-images-resolvable/README.md#authentication-support).
+
 This task combines multiple Docker config JSON secrets into one.
 
 ## Description

@@ -16,11 +16,10 @@ spec:
       description: The FBC image pull spec to be validated.
     - name: idms-content
       description: The string content of the ImageDigestMirrorSet YAML file.
-    - name: auth-json
-      description: >-
-        JSON object containing the authentication content to use.
+    - name: auth-secrets
+      description: JSON array of Secret name/namespace pairs for registry authentication.
       type: string
-      default: '{"auths": {}}'
+      default: "[]"
     - name: retries
       description: The maximum number of validation attempts.
       type: string
@@ -41,8 +40,8 @@ spec:
           value: "$(params.retries)"
         - name: RETRY_INTERVAL
           value: "$(params.retry-interval)"
-        - name: AUTH_JSON
-          value: "$(params.auth-json)"
+        - name: AUTH_SECRETS
+          value: "$(params.auth-secrets)"
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -103,9 +102,50 @@ spec:
           exit 1
         fi
 
-        # Configure authentication from input parameters
-        echo "$AUTH_JSON" > /tmp/auth.json
-        REGISTRY_AUTH_FILE="/tmp/auth.json"
+        if ! SECRET_REFS=$(jq -rs '
+          def valid_name: type == "string" and test("\\A[a-z0-9]([a-z0-9.-]*[a-z0-9])?\\z");
+          if length == 1 and (.[0] | type == "array" and
+            all(.[]; type == "object" and (.name | valid_name) and (.namespace | valid_name)))
+          then .[0][] | [.namespace, .name] | @tsv
+          else error("invalid auth-secrets")
+          end
+        ' <<< "${AUTH_SECRETS:-[]}" 2>/dev/null); then
+          echo "ERROR: auth-secrets must be a JSON array of Secret name/namespace pairs." >&2
+          exit 1
+        fi
+
+        umask 077
+        AUTH_DIR=$(mktemp -d)
+        trap 'rm -rf -- "$AUTH_DIR"' EXIT
+        REGISTRY_AUTH_FILE="$AUTH_DIR/config.json"
+        printf '%s\n' '{"auths": {}}' > "$REGISTRY_AUTH_FILE"
+
+        if [[ -n "$SECRET_REFS" ]]; then
+          case "$ARCH" in
+            amd64) KUBECTL_SHA256="f6249132865c13abe3c9dd5038f5da65849cb86eee1608c001831504e481aa8c" ;;
+            arm64) KUBECTL_SHA256="4c9fe1f717738950c638c38056130a8db5075e6413ae36d8687221a240cdf88b" ;;
+            *) echo "ERROR: No verified kubectl binary configured for $ARCH." >&2; exit 1 ;;
+          esac
+          curl -fsSL "https://dl.k8s.io/release/v1.34.8/bin/linux/${ARCH}/kubectl" -o "$AUTH_DIR/kubectl"
+          printf '%s  %s\n' "$KUBECTL_SHA256" "$AUTH_DIR/kubectl" | sha256sum --check --status
+          chmod +x "$AUTH_DIR/kubectl"
+
+          while IFS=$'\t' read -r namespace name; do
+            if ! "$AUTH_DIR/kubectl" get secret -n "$namespace" \
+              -o 'jsonpath={.data.\.dockerconfigjson}' -- "$name" 2>/dev/null |
+              base64 --decode > "$AUTH_DIR/secret.json" 2>/dev/null ||
+              ! jq -es '
+                if length == 2 and (.[1].auths | type == "object")
+                then {auths: (.[0].auths + .[1].auths)}
+                else error("invalid Docker config")
+                end
+              ' "$REGISTRY_AUTH_FILE" "$AUTH_DIR/secret.json" > "$AUTH_DIR/merged.json" 2>/dev/null; then
+              printf 'WARNING: Unable to load Docker config from Secret %s/%s.\n' "$namespace" "$name" >&2
+              continue
+            fi
+            mv -- "$AUTH_DIR/merged.json" "$REGISTRY_AUTH_FILE"
+          done <<< "$SECRET_REFS"
+        fi
         AUTH_PARAMS=(--authfile "${REGISTRY_AUTH_FILE}")
 
         # Helper function to check if error is authentication-related

@@ -28,21 +28,13 @@ The primary goal of this integration test is to ensure the integrity of an FBC i
 
 ## How It Works
 
-This repository contains three main components:
-
-1. **`validate-fbc-images-resolvable` (Task)**: A custom Tekton `Task` that contains the core validation logic. It takes pre-combined authentication data and runs the validation script against a given FBC image and IDMS content.
-
-2. **`combine-dockercfgjson-secrets` (Task)**: A custom Tekton `Task` that combines multiple Docker config JSON secrets into a single authentication configuration. It reads secrets from the cluster and merges them into a unified auth file.
-
-3. **`validate-fbc-images-resolvable` (Pipeline)**: A Tekton `Pipeline` that orchestrates the entire validation process by chaining together several tasks:
+The Pipeline runs three Tasks:
 
    * **`parse-metadata`**: Extracts the FBC image URL and source Git repository details from the `SNAPSHOT` parameter.
 
    * **`download-idms-file`**: Downloads the `ImageDigestMirrorSet` file from the source repository. It can use the `REPO_TOKEN` and `REPO_KEY` parameters to authenticate with private repositories.
 
-   * **`combine-dockercfgjson-secrets`**: Reads and combines multiple Docker config JSON secrets from the cluster into a single authentication configuration.
-
-   * **`run-fbc-validation`**: Executes the `validate-fbc-images-resolvable` custom `Task`, passing the FBC image, the fetched IDMS content, and the combined authentication data as parameters.
+   * **`run-fbc-validation`**: Validates the FBC image using the IDMS file and reads any Secrets referenced by `AUTH_SECRETS`.
 
 ## Dependencies
 
@@ -54,13 +46,8 @@ Runs on a `registry.access.redhat.com/ubi9/ubi:latest` base image and installs:
 * **`opm v1.52.0`**: Used to render the FBC and list its contents.
 * **`skopeo`**: Used to inspect remote container images and verify their availability.
 * **`jq`**: Used to parse JSON and validate authentication data.
-* **`yq v4.45.4`**: Used to parse the IDMS YAML content.
-
-### combine-dockercfgjson-secrets task
-Runs on a `registry.access.redhat.com/ubi9/ubi:latest` base image and installs:
-
-* **`jq`**: Used to parse and merge authentication JSON data.
-* **`kubectl`**: Used to read authentication secrets from the Kubernetes cluster.
+* **`yq v4.50.1`**: Used to parse the IDMS YAML content.
+* **`kubectl v1.34.8`**: Downloaded and checksum-verified only when registry Secrets are requested; reads the referenced Secrets.
 
 ### parse-metadata task
 Uses inline `jq` to parse the `SNAPSHOT` JSON parameter.
@@ -103,6 +90,9 @@ spec:
 
 The `AUTH_SECRETS` parameter allows you to specify multiple Kubernetes secrets containing registry authentication credentials. **Important: This parameter must be provided as a valid JSON string.**
 
+Pipeline callers continue to pass `AUTH_SECRETS` unchanged. For direct Task callers,
+see [how to migrate from `auth-json`](../../tasks/validate-fbc-images-resolvable/README.md#authentication-support).
+
 ### Correct Usage Examples
 
 **Option 1: Multi-line JSON format (recommended)**
@@ -140,11 +130,11 @@ The `AUTH_SECRETS` parameter allows you to specify multiple Kubernetes secrets c
         ]
 ```
 
-This format will cause the error: `ERROR: AUTH_SECRETS must be a valid JSON array` because property names in JSON must be quoted.
+The validator rejects this input because JSON property names must be quoted.
 
 ### Requirements
 
 - Each secret must be a valid Kubernetes `dockerconfigjson` secret
-- The pipeline requires RBAC permissions to read secrets from the specified namespaces (used by the `combine-dockercfgjson-secrets` task)
-- Multiple secrets will be merged into a single authentication configuration
+- The validation TaskRun service account needs `get` on the named Secrets. In each Secret namespace, restrict the Role to those Secrets using `resourceNames` and bind it to the TaskRun service account.
+- The validator merges the registry credentials in a temporary file; it does not publish them as Task results
 - The AUTH_SECRETS parameter must be valid JSON format
