@@ -14,11 +14,12 @@ The primary goal of this task is to ensure the integrity of an FBC image. It doe
 
 4. The task passes if all images are either directly available or have a corresponding mirror configuration. It fails if any image is unavailable and has no mirror.
 
-5. Supports authentication to private registries by reading registry credentials from Kubernetes secrets.
-
 ### Authentication Support
 
-The task can authenticate to private registries using credentials stored in Kubernetes secrets. You can specify multiple secrets from different namespaces, and the task will merge all authentication data into a single configuration file for registry access. The secrets should be of type `kubernetes.io/dockerconfigjson`.
+Pass Kubernetes registry Secret names and namespaces in `auth-secrets`. The TaskRun
+service account needs `get` permission on those Secrets. The fetched credentials stay
+in a temporary file and are not published as Task results. If no Secrets are
+requested, the task uses an empty Docker config.
 
 Authentication errors are properly detected and distinguished from other types of failures. When authentication fails on a primary image URL, the task will continue checking for mirrors that might be publicly accessible or require different credentials.
 
@@ -34,7 +35,7 @@ A timeout for the entire task execution is not handled internally. For that, you
 | :--------------- | :---------------------------------------------------------- | :------- | :------------ |
 | `fbc-image`      | The FBC image pull spec to be validated.                    | No       | -             |
 | `idms-content`   | The string content of the `ImageDigestMirrorSet` YAML file. | No       | -             |
-| `auth-json`      | JSON object containing the authentication content to use.   | Yes      | `'{"auths": {}}'` |
+| `auth-secrets`   | JSON array of Secret name/namespace pairs for registry authentication. | Yes      | `"[]"` |
 | `retries`        | The maximum number of validation attempts.                  | Yes      | `3`           |
 | `retry-interval` | The time to wait between retries, in seconds.               | Yes      | `600`         |
 
@@ -66,8 +67,8 @@ Here is an example of how to call this task from a `Pipeline`, overriding the de
       value: $(tasks.parse-metadata.results.fbc-image)
     - name: idms-content
       value: $(tasks.fetch-idms-file.results.idms-content)
-    - name: auth-json
-      value: $(tasks.combine-dockercfgjson-secrets.results.auth-json)
+    - name: auth-secrets
+      value: $(params.AUTH_SECRETS)
     - name: retries
       value: "3" # The default is 3
     - name: retry-interval
