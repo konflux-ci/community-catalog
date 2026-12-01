@@ -296,6 +296,29 @@ spec:
               #!/usr/bin/env bash
               set -euo pipefail
 
+              retry() {
+                local max_attempts=${1}
+                local delay=${2}
+                local count=1
+                shift 2
+              
+                while true; do
+                  if "$@"; then
+                    return 0
+                  fi
+              
+                  if (( count >= max_attempts )); then
+                    echo "Command failed after $count attempts." >&2
+                    return 1
+                  fi
+              
+                  echo "Attempt $count failed. Retrying in ${delay}s..." >&2
+                  sleep "$delay"
+                  ((count++))
+                  delay=$((delay * 2)) # Exponential backoff (remove this line for a fixed delay)
+                done
+              }
+
               SNAPSHOT_NAMESPACE=$(echo "${SNAPSHOT}" | cut -d/ -f1)
               SNAPSHOT_NAME=$(echo "${SNAPSHOT}" | cut -d/ -f2)
 
@@ -323,15 +346,19 @@ spec:
                 exit 0
               fi
 
-              echo "Removing finalizer from PipelineRun ${PLR_NAME} in ${SNAPSHOT_NAMESPACE}..."
-              finalizers=$(kubectl get pipelinerun "${PLR_NAME}" \
-                -n "${SNAPSHOT_NAMESPACE}" \
-                -o json | jq -c --arg finalizer "${FINALIZER}" \
-                  '[.metadata.finalizers[]? | select(. != $finalizer)]')
+              remove_finalizer() {
+                echo "Removing finalizer from PipelineRun ${PLR_NAME} in ${SNAPSHOT_NAMESPACE}..."
+                finalizers=$(kubectl get pipelinerun "${PLR_NAME}" \
+                  -n "${SNAPSHOT_NAMESPACE}" \
+                  -o json | jq -c --arg finalizer "${FINALIZER}" \
+                    '[.metadata.finalizers[]? | select(. != $finalizer)]')
 
-              kubectl patch pipelinerun "${PLR_NAME}" \
-                -n "${SNAPSHOT_NAMESPACE}" \
-                --type=merge \
-                -p "{\"metadata\":{\"finalizers\":${finalizers}}}" \
-                && echo "Finalizer removed." \
-                || echo "PipelineRun gone or patch failed; skipping."
+                kubectl patch pipelinerun "${PLR_NAME}" \
+                  -n "${SNAPSHOT_NAMESPACE}" \
+                  --type=merge \
+                  -p "{\"metadata\":{\"finalizers\":${finalizers}}}" \
+                  && echo "Finalizer removed." \
+                  || echo "PipelineRun gone or patch failed; skipping."
+              }
+
+              retry 3 1 remove_finalizer
