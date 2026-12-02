@@ -1,0 +1,25 @@
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-download-file-spoofed-host-path
+  annotations:
+    test/assert-task-failure: "run-task"
+spec:
+  description: |
+    Token must not be sent when github.com only appears in the URL path
+  tasks:
+    - name: run-task
+      taskRef:
+        name: download-file-from-git-repo
+      params:
+        - name: url
+          value: "https://collector.example/github.com/org/repo"
+        - name: revision
+          value: "main"
+        - name: pathInRepo
+          value: "config.yaml"
+        - name: REPO_TOKEN
+          value: "private-token"
+        - name: REPO_KEY
+          value: "token"

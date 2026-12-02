@@ -1,0 +1,25 @@
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-download-file-spoofed-host-suffix
+  annotations:
+    test/assert-task-failure: "run-task"
+spec:
+  description: |
+    Token must not be sent to a host that merely starts with github.com
+  tasks:
+    - name: run-task
+      taskRef:
+        name: download-file-from-git-repo
+      params:
+        - name: url
+          value: "https://github.com.evil.example/org/repo"
+        - name: revision
+          value: "main"
+        - name: pathInRepo
+          value: "config.yaml"
+        - name: REPO_TOKEN
+          value: "private-token"
+        - name: REPO_KEY
+          value: "token"
