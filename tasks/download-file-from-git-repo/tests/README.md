@@ -45,6 +45,8 @@ The `mocks.sh` file contains mock implementations of:
 - Missing Kubernetes secret
 - Invalid secret key
 - Unknown git provider
+- Token with spoofed host (host suffix, host in path, host as userinfo)
+- Token with non-https URL
 - Invalid SHA256 checksum (checksum mismatch)
 
 ## Mock Behavior

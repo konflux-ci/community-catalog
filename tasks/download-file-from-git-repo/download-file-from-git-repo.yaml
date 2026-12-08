@@ -70,14 +70,21 @@ spec:
             exit 1
           fi
 
-          if [[ "$CLEAN_URL" == *"github.com"* ]]; then
-            AUTH_HEADER="Authorization: token $TOKEN"
-          elif [[ "$CLEAN_URL" == *"gitlab."* ]]; then
-            AUTH_HEADER="PRIVATE-TOKEN: $TOKEN"
-          else
-            echo "ERROR: Unknown Git provider for URL ${CLEAN_URL}."
+          # Compare the exact host so the token is only sent to known providers.
+          if [[ ! "$CLEAN_URL" =~ ^https://([^/@:?#]+)(:[0-9]+)?(/|$) ]]; then
+            echo "ERROR: URL must use https and must not contain credentials: ${CLEAN_URL}."
             exit 1
           fi
+          URL_HOST="${BASH_REMATCH[1],,}"
+          if [[ "$URL_HOST" == "github.com" ]]; then
+            AUTH_HEADER="Authorization: token $TOKEN"
+          elif [[ "$URL_HOST" == "gitlab.com" ]]; then
+            AUTH_HEADER="PRIVATE-TOKEN: $TOKEN"
+          else
+            echo "ERROR: Unsupported Git host '${URL_HOST}' for authenticated requests."
+            exit 1
+          fi
+          CURL_ARGS+=(--proto '=https' --proto-redir '=https')
           CURL_ARGS+=(-H "$AUTH_HEADER")
         else
           echo "Source repository is public."
