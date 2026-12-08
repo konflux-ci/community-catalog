@@ -46,6 +46,8 @@ spec:
           value: $(params.slackHandles)
         - name: TAG_SUCCESS
           value: $(params.tagSuccess)
+        - name: RELEASE
+          value: $(params.release)
       script: |
         #!/usr/bin/env bash
         set -eux
@@ -69,7 +71,7 @@ spec:
         fi
 
         # check for release status and check if a managed pipeline failed
-        IFS='/' read -r RELEASE_NAMESPACE RELEASE_NAME <<< "$(params.release)"
+        IFS='/' read -r RELEASE_NAMESPACE RELEASE_NAME <<< "${RELEASE}"
         RELEASECONDITIONS=$(kubectl get release "$RELEASE_NAME" -n "$RELEASE_NAMESPACE" \
           -o jsonpath='{.status.conditions}' | jq '.[] | select(.type == "ManagedPipelineProcessed")')
 

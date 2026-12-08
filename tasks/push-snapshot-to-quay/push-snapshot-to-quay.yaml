@@ -33,18 +33,23 @@ spec:
   steps:
     - name: check-release-status
       image: quay.io/konflux-ci/release-service-utils:066a63d25546239e79533b99c83ff521a045c819
+      env:
+        - name: REQUIRE_SUCCESSFUL_MANAGED_RELEASE
+          value: $(params.requireSuccessfulManagedRelease)
+        - name: RELEASE
+          value: $(params.release)
       script: |
         #!/usr/bin/env bash
         set -eux
 
         # Only check release status if it will be used to determine push
-        if [[ "$(params.requireSuccessfulManagedRelease)" != "true" ]]; then
+        if [[ "${REQUIRE_SUCCESSFUL_MANAGED_RELEASE}" != "true" ]]; then
           echo "No release validation required, skipping check-release-status step."
           exit 0
         fi
 
         # check for release status and check if a managed pipeline failed
-        IFS='/' read -r RELEASE_NAMESPACE RELEASE_NAME <<< "$(params.release)"
+        IFS='/' read -r RELEASE_NAMESPACE RELEASE_NAME <<< "${RELEASE}"
         RELEASECONDITIONS=$(kubectl get release "$RELEASE_NAME" -n "$RELEASE_NAMESPACE" \
           -o jsonpath='{.status.conditions}')
         if [ -z "$RELEASECONDITIONS" ]; then
@@ -61,6 +66,13 @@ spec:
         fi
     - name: push-snapshot-to-quay
       image: quay.io/konflux-ci/release-service-utils:066a63d25546239e79533b99c83ff521a045c819
+      env:
+        - name: SKIP_ATTESTATIONS
+          value: $(params.skipAttestations)
+        - name: SNAPSHOT
+          value: $(params.snapshot)
+        - name: RELEASE_PLAN
+          value: $(params.releasePlan)
       script: |
         #!/usr/bin/env bash
         set -eux
@@ -96,7 +108,7 @@ spec:
             jq -s 'reduce .[] as $item ({}; . * $item)' \
               "$SOURCE_AUTH_FILE" "$DEST_AUTH_FILE" > "$DOCKER_CONFIG"/config.json
 
-            if [[ "$(params.skipAttestations)" == "true" ]]; then
+            if [[ "${SKIP_ATTESTATIONS}" == "true" ]]; then
                 skopeo copy --all "docker://$2" "docker://$3"
             else
                 cosign copy -f "$2" "$3:$4"
@@ -109,11 +121,11 @@ spec:
 
         }
 
-        IFS='/' read -r "SNAPSHOT_NAMESPACE" "SNAPSHOT_NAME" <<< "$(params.snapshot)"
+        IFS='/' read -r "SNAPSHOT_NAMESPACE" "SNAPSHOT_NAME" <<< "${SNAPSHOT}"
         SNAPSHOT_SPEC=$(kubectl get snapshot "$SNAPSHOT_NAME" -n "$SNAPSHOT_NAMESPACE" \
           -o jsonpath='{.spec}')
 
-        IFS='/' read -r "RP_NAMESPACE" "RP_NAME" <<< "$(params.releasePlan)"
+        IFS='/' read -r "RP_NAMESPACE" "RP_NAME" <<< "${RELEASE_PLAN}"
         RP_DATA=$(kubectl get releaseplan "$RP_NAME" -n "$RP_NAMESPACE" \
           -o jsonpath='{.spec.data.mapping}')
 

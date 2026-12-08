@@ -43,11 +43,17 @@ spec:
             secretKeyRef:
               name: $(params.githubSecret)
               key: name
+        - name: DEPLOYMENT
+          value: $(params.deployment)
+        - name: REPO_URL
+          value: $(params.repoUrl)
+        - name: IMAGE
+          value: $(params.image)
       script: |
           #!/usr/bin/env bash
           set -euxo pipefail
 
-          if ! [[ "$(params.deployment)" =~ ^(staging|production)$ ]] ; then
+          if ! [[ "${DEPLOYMENT}" =~ ^(staging|production)$ ]] ; then
               echo "Invalid deployment parameter. Only 'staging' and 'production' are allowed."
               exit 1
           fi
@@ -62,21 +68,21 @@ spec:
           git clone https://github.com/konflux-ci/internal-services "$IS_REPO"
           cd "$IS_REPO"
           # Use the image param to get the sha
-          NEW_COMMIT=$(cut -d ':' -f 2 <<< "$(params.image)")
+          NEW_COMMIT=$(cut -d ':' -f 2 <<< "${IMAGE}")
           git checkout "$NEW_COMMIT"
 
           set +x
-          git clone "https://oauth2:$GITHUB_TOKEN@$(params.repoUrl)" "$GIT_REPO"
+          git clone "https://oauth2:$GITHUB_TOKEN@${REPO_URL}" "$GIT_REPO"
           set -x
           cd "$GIT_REPO"
           git config --global user.name "$NAME"
           git config --global user.email "$EMAIL"
           git checkout "$BASE_BRANCH"
 
-          BRANCH="internal-services-$(params.deployment)-manager-update"
+          BRANCH="internal-services-${DEPLOYMENT}-manager-update"
           git checkout -b "$BRANCH"
 
-          MANAGER_PATH="components/internal-services/internal-$(params.deployment)/manager"
+          MANAGER_PATH="components/internal-services/internal-${DEPLOYMENT}/manager"
           SHARED_PATH="components/internal-services/shared-resources"
 
           # Copy CRDs into the shared-resources layer
@@ -117,12 +123,15 @@ spec:
 
           PREV_COMMIT=$(grep -r "quay.io/konflux-ci/internal-services:" \
             "${MANAGER_PATH}" | head -n 1 | cut -d ':' -f 4)
-          # Perform manager substitution
-          find "${MANAGER_PATH}" -type f -name "manager-*.yaml" \
-            -exec sed -i "s|quay.io/konflux-ci/internal-services:.*|$(params.image)|" {} \;
+          # Perform manager substitution without sed delimiter injection
+          while IFS= read -r -d '' manager_file; do
+              yq -i \
+                '(.. | select(tag == "!!str" and test("^quay.io/konflux-ci/internal-services:"))) = strenv(IMAGE)' \
+                "${manager_file}"
+          done < <(find "${MANAGER_PATH}" -type f -name "manager-*.yaml" -print0)
 
           git add .
-          TITLE="chore: update internal-services resources for $(params.deployment)"
+          TITLE="chore: update internal-services resources for ${DEPLOYMENT}"
           git commit -m "$TITLE"
           git push -f origin "$BRANCH"
 
@@ -140,7 +149,7 @@ spec:
             --body-file /tmp/commit_list || echo "")
           if [[ -n "$PR_URL" ]]; then
               # If a new PR was created and deployment is staging, add /lgtm and /approve comments so it automerges
-              if [[ "$(params.deployment)" == "staging" ]]; then
+              if [[ "${DEPLOYMENT}" == "staging" ]]; then
                   # Workaround to do a multi line comment in one call
                   echo -e "/lgtm\n/approve" | gh pr comment "$PR_URL" --body-file -
               fi
