@@ -53,6 +53,16 @@ spec:
             secretKeyRef:
               name: konflux-github-secret
               key: token
+        - name: SNAPSHOT
+          value: $(params.snapshot)
+        - name: JIRA_PROJECT_REGEX
+          value: $(params.jira_project_regex)
+        - name: JIRA_SERVER
+          value: $(params.jira_server)
+        - name: JIRA_TARGET_STATE
+          value: $(params.jira_target_state)
+        - name: JIRA_SKIP_STATES
+          value: $(params.jira_skip_states)
       script: |
         #!/usr/bin/env bash
         # We do not set -x here because it would leak the ACCESS_TOKEN
@@ -75,14 +85,8 @@ spec:
             }
         }'
 
-        snapshotRef=$(params.snapshot)
-        jira_project_regex=$(params.jira_project_regex)
-        server=$(params.jira_server)
-        target_state=$(params.jira_target_state)
-        skip_states="$(params.jira_skip_states)"
-
         # Extract snapshot name from namespace/name format
-        snapshotName="${snapshotRef##*/}"
+        snapshotName="${SNAPSHOT##*/}"
 
         echo "logging in to github"
         gh auth login --with-token <<< "$GITHUB_ACCESS_TOKEN" || true
@@ -92,7 +96,7 @@ spec:
         for image in $components; do
           # Check if image is empty and exit if it is
           if [ -z "$image" ]; then
-              echo "No image found in snapshot: $snapshotRef"
+              echo "No image found in snapshot: $SNAPSHOT"
               exit 1
           fi
 
@@ -108,7 +112,7 @@ spec:
 
           title=$(gh api repos/"$repo_url"/commits/"$vcs_ref"/pulls | jq -r '.[0] | "\(.title)"')
 
-          issue=$(echo "$title" | grep -o -E "$jira_project_regex" || true)
+          issue=$(echo "$title" | grep -o -E "$JIRA_PROJECT_REGEX" || true)
 
           # Check if issue is empty and exit if it is
           if [ -z "$issue" ]; then
@@ -118,7 +122,7 @@ spec:
 
           echo "title: $title"
           echo "issue: $issue"
-          echo "server: $server"
+          echo "server: $JIRA_SERVER"
 
           # Atlassian Cloud auth requires Basic base64(user:token).
           if [ -z "${JIRA_USER:-}" ]; then
@@ -136,19 +140,19 @@ spec:
               --retry 3
           )
 
-          API=$(jq -r '.[] | select(.servers[] | contains("'"$server"'")) | .api' <<< "$ISSUE_TRACKERS")
-          API_URL="https://$server/${API}/$issue"
+          API=$(jq -r '.[] | select(.servers[] | contains("'"$JIRA_SERVER"'")) | .api' <<< "$ISSUE_TRACKERS")
+          API_URL="https://$JIRA_SERVER/${API}/$issue"
 
           # Get current status once to avoid multiple API calls
           current_status=$(curl-with-retry "${CURL_ARGS[@]}" "${API_URL}" | jq -r '.fields.status.name')
 
-          if [ "$current_status" == "$target_state" ]; then
-              echo "Issue $issue is already in $target_state state. Skipping it."
+          if [ "$current_status" == "$JIRA_TARGET_STATE" ]; then
+              echo "Issue $issue is already in $JIRA_TARGET_STATE state. Skipping it."
               exit 0
           fi
 
           # Check if current status matches any skip state
-          IFS=',' read -ra skip_states_array <<< "$skip_states"
+          IFS=',' read -ra skip_states_array <<< "$JIRA_SKIP_STATES"
           for state in "${skip_states_array[@]}"; do
               # Trim whitespace from state
               trimmed_state=$(echo "$state" | xargs)
@@ -166,10 +170,10 @@ spec:
           if ! STATUS_ID="$(curl-with-retry "${CURL_ARGS[@]}" "${API_URL}/transitions" \
               | jq -er '.transitions[] |
                   select(
-                    (.name | ascii_downcase) == ("'"$target_state"'" | ascii_downcase) or
-                    (.to.name | ascii_downcase) == ("'"$target_state"'" | ascii_downcase)
+                    (.name | ascii_downcase) == ("'"$JIRA_TARGET_STATE"'" | ascii_downcase) or
+                    (.to.name | ascii_downcase) == ("'"$JIRA_TARGET_STATE"'" | ascii_downcase)
                   ) | .id')"; then
-              echo "Warning: failed to fetch the $target_state state id for issue $issue." \
+              echo "Warning: failed to fetch the $JIRA_TARGET_STATE state id for issue $issue." \
                   "We most likely do not have permission to update it."
               STATUS_RC=1
           fi

@@ -29,6 +29,13 @@ spec:
   steps:
     - name: get-and-print-crs
       image: quay.io/konflux-ci/release-service-utils:e633d51cd41d73e4b3310face21bb980af7a662f
+      env:
+        - name: RELEASE
+          value: $(params.release)
+        - name: RELEASE_PLAN
+          value: $(params.releasePlan)
+        - name: SNAPSHOT
+          value: $(params.snapshot)
       script: |
         #!/usr/bin/env bash
         set -euxo pipefail
@@ -36,7 +43,7 @@ spec:
         echo "=== Sample Task: Getting Release, ReleasePlan, and Snapshot CRs ==="
         
         # Parse release namespace and name
-        IFS='/' read -r RELEASE_NAMESPACE RELEASE_NAME <<< "$(params.release)"
+        IFS='/' read -r RELEASE_NAMESPACE RELEASE_NAME <<< "${RELEASE}"
         echo "Release: $RELEASE_NAMESPACE/$RELEASE_NAME"
         
         echo
@@ -49,7 +56,7 @@ spec:
         fi
         
         # Parse release plan namespace and name
-        IFS='/' read -r RELEASEPLAN_NAMESPACE RELEASEPLAN_NAME <<< "$(params.releasePlan)"
+        IFS='/' read -r RELEASEPLAN_NAMESPACE RELEASEPLAN_NAME <<< "${RELEASE_PLAN}"
         echo "ReleasePlan: $RELEASEPLAN_NAMESPACE/$RELEASEPLAN_NAME"
         
         echo
@@ -62,7 +69,7 @@ spec:
         fi
         
         # Parse snapshot namespace and name
-        IFS='/' read -r SNAPSHOT_NAMESPACE SNAPSHOT_NAME <<< "$(params.snapshot)"
+        IFS='/' read -r SNAPSHOT_NAMESPACE SNAPSHOT_NAME <<< "${SNAPSHOT}"
         echo "Snapshot: $SNAPSHOT_NAMESPACE/$SNAPSHOT_NAME"
         
         echo

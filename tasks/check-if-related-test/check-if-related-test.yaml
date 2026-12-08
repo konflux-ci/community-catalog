@@ -29,6 +29,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.labels['pac.test.appstudio.openshift.io/pull-request']
+        - name: PIPELINE_USED
+          value: $(params.pipeline-used)
+        - name: PIPELINE_TEST_SUITE
+          value: $(params.pipeline-test-suite)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -93,10 +97,10 @@ spec:
 
         # if pipeline-used is set, use it, otherwise use pipeline-test-suite
         pipeline=""
-        if [ -n "$(params.pipeline-used)" ]; then
-          pipeline="$(params.pipeline-used)"
+        if [ -n "${PIPELINE_USED}" ]; then
+          pipeline="${PIPELINE_USED}"
         else
-          pipeline="$(params.pipeline-test-suite)"
+          pipeline="${PIPELINE_TEST_SUITE}"
         fi
 
         if [[ -z "${pipeline}" ]]; then

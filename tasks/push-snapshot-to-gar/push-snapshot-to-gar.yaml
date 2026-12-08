@@ -66,6 +66,12 @@ spec:
       env:
         - name: GOOGLE_APPLICATION_CREDENTIALS
           value: /var/run/secrets/wif/config.json
+        - name: SKIP_ATTESTATIONS
+          value: $(params.skipAttestations)
+        - name: SNAPSHOT
+          value: $(params.snapshot)
+        - name: RELEASE_PLAN
+          value: $(params.releasePlan)
       volumeMounts:
         - name: wif-config
           mountPath: /var/run/secrets/wif
@@ -132,7 +138,7 @@ spec:
 
           if [[ "$DESTINATION_DIGEST" != "$ORIGIN_DIGEST" || -z "$DESTINATION_DIGEST" ]]; then
             set -x
-            if [[ "$(params.skipAttestations)" == "true" ]]; then
+            if [[ "${SKIP_ATTESTATIONS}" == "true" ]]; then
               skopeo copy --all \
                 --src-authfile "$SOURCE_AUTH_FILE" \
                 --dest-authfile "$DEST_AUTH_DIR/config.json" \
@@ -151,11 +157,11 @@ spec:
           fi
         }
 
-        IFS='/' read -r SNAPSHOT_NAMESPACE SNAPSHOT_NAME <<< "$(params.snapshot)"
+        IFS='/' read -r SNAPSHOT_NAMESPACE SNAPSHOT_NAME <<< "${SNAPSHOT}"
         SNAPSHOT_SPEC=$(kubectl get snapshot "$SNAPSHOT_NAME" -n "$SNAPSHOT_NAMESPACE" \
-          -o jsonpath='{.spec}') || { echo "ERROR: Failed to get snapshot $(params.snapshot)"; exit 1; }
+          -o jsonpath='{.spec}') || { echo "ERROR: Failed to get snapshot ${SNAPSHOT}"; exit 1; }
 
-        IFS='/' read -r RP_NAMESPACE RP_NAME <<< "$(params.releasePlan)"
+        IFS='/' read -r RP_NAMESPACE RP_NAME <<< "${RELEASE_PLAN}"
         RP_DATA=$(kubectl get releaseplan "$RP_NAME" -n "$RP_NAMESPACE" \
           -o jsonpath='{.spec.data.mapping}') \
           || { echo "ERROR: Failed to get releaseplan"; exit 1; }
