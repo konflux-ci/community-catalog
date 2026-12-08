@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-set -eux
+set -eu
 
 # mocks to be injected into task step scripts
 
 function dnf() {
-  echo "Mock dnf called with: $*"
-  if [[ "$*" == *"install"* ]]; then
-    echo "Package installation successful"
-  fi
+  command -v jq > /dev/null || command dnf install -y jq
 }
 
 function curl() {
@@ -63,9 +60,32 @@ echo "yq version 4.50.1"' > "$output"
     echo '#!/bin/bash
 echo "opm version 1.52.0"' > "$output"
     chmod +x "$output"
-  elif [[ "$url" == *"stable.txt"* ]]; then
-    # Mock the kubectl version endpoint
-    echo "v1.28.0"
+  elif [[ "$url" == */kubectl ]]; then
+    cat > "$output" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+
+if [[ $# != 8 || $1 != get || $2 != secret || $3 != -n || $5 != -o ||
+      $6 != 'jsonpath={.data.\.dockerconfigjson}' || $7 != -- ]]; then
+  exit 1
+fi
+case "$4/$8" in
+  default/test-registry-secret|default/invalid-secret)
+    config='{"auths":{"registry.example.com":{"auth":"dGVzdHVzZXI6dGVzdHBhc3M="}}}'
+    ;;
+  default/test-registry-secret-1)
+    config='{"auths":{"registry.example.com":{"auth":"dGVzdHVzZXIxOnRlc3RwYXNzMQ=="}}}'
+    ;;
+  test-namespace/test-registry-secret-2)
+    config='{"auths":{"quay.io":{"auth":"dGVzdHVzZXIyOnRlc3RwYXNzMg=="}}}'
+    ;;
+  *) exit 1 ;;
+esac
+printf '%s' "$config" | base64 -w 0
+if [[ "$8" == invalid-secret ]]; then
+  printf '!'
+fi
+EOF
   fi
 }
 
@@ -76,7 +96,7 @@ function chmod() {
 }
 
 function opm() {
-  echo "Mock opm called with: $*"
+  echo "Mock opm called with: $*" >&2
   
   if [[ "$*" == "version" ]]; then
     echo "opm version 1.52.0"
@@ -107,6 +127,13 @@ function opm() {
     # Mock different FBC scenarios
     if [[ "$fbc_image" == *"no-images"* ]]; then
       echo '{"schema": "olm.package"}'
+    elif [[ "$fbc_image" == */auth-single:* ]]; then
+      echo '{"schema":"olm.bundle","relatedImages":[{"image":"registry.example.com/auth-required/image:v1"}]}'
+    elif [[ "$fbc_image" == */auth-multiple:* ]]; then
+      cat <<'EOF'
+{"schema":"olm.bundle","relatedImages":[{"image":"registry.example.com/auth-required/image:v2"}]}
+{"schema":"olm.bundle","relatedImages":[{"image":"quay.io/auth-required/image:v2"}]}
+EOF
     elif [[ "$fbc_image" == *"unavailable-images"* ]]; then
       cat <<EOF
 {"schema": "olm.bundle", "relatedImages": [{"image": "quay.io/unavailable/image:v1.0.0@sha256:abc123"}]}
@@ -133,7 +160,7 @@ EOF
 }
 
 function yq() {
-  echo "Mock yq called with: $*"
+  echo "Mock yq called with: $*" >&2
   
   if [[ "$*" == "--version" ]]; then
     echo "yq version 4.50.1"
@@ -152,51 +179,12 @@ function yq() {
   fi
 }
 
-function jq() {
-  echo "Mock jq called with: $*" >&2
-  
-  # This is used to extract related images from opm output
-  if [[ "$*" == *"relatedImages"* ]]; then
-    # Read input from stdin to determine test scenario
-    local input
-    input=$(cat)
-    
-    # Return based on input from opm
-    if [[ "$input" == *"no-images"* ]] || [[ "$input" != *"relatedImages"* ]]; then
-      # No related images found - return nothing
-      return 0
-    elif [[ "$input" == *"unavailable"* ]]; then
-      echo "quay.io/unavailable/image:v1.0.0@sha256:abc123"
-      echo "quay.io/unavailable/image2:v1.0.0@sha256:def456"
-    elif [[ "$input" == *"partial-mirror"* ]]; then
-      echo "registry.redhat.io/ubi8/ubi:latest@sha256:abc123"
-      echo "quay.io/no-mirror/image:v1.0.0@sha256:def456"
-    elif [[ "$input" == *"mirror-test"* ]] || [[ "$input" == *"registry.redhat.io"* ]]; then
-      echo "registry.redhat.io/ubi8/ubi:latest@sha256:abc123"
-      echo "registry.redhat.io/ubi9/ubi:latest@sha256:def456"
-    else
-      echo "quay.io/available/image:v1.0.0@sha256:abc123"
-      echo "quay.io/available/image2:v1.0.0@sha256:def456"
-    fi
-  elif [[ "$*" == *".auths | length"* ]]; then
-    # Mock registry count in auth file
-    echo "1"
-  elif [[ "$*" == "." ]]; then
-    # Mock JSON validation
-    return 0
-  else
-    echo "Mock jq result"
-  fi
-}
-
 function skopeo() {
-  echo "Mock skopeo called with: $*"
-  
   if [[ "$*" == *"inspect"* ]]; then
     local image=""
     local authfile=""
-    local creds=""
-    
+    local expected_auth
+
     # Parse arguments to find image and auth parameters
     while [[ $# -gt 0 ]]; do
       case $1 in
@@ -211,8 +199,8 @@ function skopeo() {
           shift 2
           ;;
         --creds)
-          creds="$2"
-          shift 2
+          echo 'Expected an auth file, not command-line credentials' >&2
+          return 1
           ;;
         docker://*)
           image="${1#docker://}"
@@ -224,26 +212,33 @@ function skopeo() {
       esac
     done
     
-    # Log authentication method used
-    if [[ -n "$authfile" ]]; then
-      echo "Mock skopeo using authfile: $authfile"
-    elif [[ -n "$creds" ]]; then
-      echo "Mock skopeo using credentials: $creds"
+    if [[ ! -s "$authfile" || $(stat -c %a -- "$authfile") != 600 ]]; then
+      echo 'Expected a nonempty auth file with mode 0600' >&2
+      return 1
     fi
-    
+    if [[ "$FBC_IMAGE" == */auth-empty:* ]] &&
+      ! jq -es '. == [{"auths": {}}]' "$authfile" > /dev/null; then
+      echo 'Expected an empty Docker config without Secret references' >&2
+      return 1
+    fi
+
     # Mock different image availability scenarios
     if [[ "$image" == *"unavailable"* ]]; then
       echo "Error: failed to find image: unauthorized: authentication required" >&2
       return 1
     elif [[ "$image" == *"auth-required"* ]]; then
-      # Simulate authentication failure if no auth provided
-      if [[ -z "$authfile" && -z "$creds" ]]; then
-        echo "Error: unauthorized: authentication required" >&2
+      case "$image" in
+        registry.example.com/*:v1) expected_auth=dGVzdHVzZXI6dGVzdHBhc3M= ;;
+        registry.example.com/*:v2) expected_auth=dGVzdHVzZXIxOnRlc3RwYXNzMQ== ;;
+        quay.io/*:v2) expected_auth=dGVzdHVzZXIyOnRlc3RwYXNzMg== ;;
+        *) return 1 ;;
+      esac
+      if ! jq -e --arg registry "${image%%/*}" --arg auth "$expected_auth" \
+        '.auths[$registry].auth == $auth' "$authfile" > /dev/null; then
+        echo 'Error: unauthorized: authentication required' >&2
         return 1
-      else
-        echo '{"Name": "'"$image"'", "Digest": "sha256:abc123"}'
-        return 0
       fi
+      printf '{"Name":"%s","Digest":"sha256:abc123"}\n' "$image"
     elif [[ "$image" == *"mirror.example.com"* ]]; then
       echo '{"Name": "'"$image"'", "Digest": "sha256:abc123"}'
       return 0
